@@ -118,9 +118,19 @@ async function getWxaToken() {
 
 // ---- 第 4 步：按模板关键词拼消息体 ----
 // 当前模板「服药计划提醒」实际只有两个变量：thing2=药品名称，thing4=温馨提示；
-// 「场景说明」是固定文案，不填。thing 类最多 20 字符，超了微信直接拒收。
+// 「场景说明」是固定文案，不填。thing 类最多 20 字符，超了微信会截断成半句话。
 function truncate(value, max) {
     return String(value || '').slice(0, max);
+}
+
+// 药品名标签：优先完整（含规格）；超长依次退化为「药名」、截断药名，
+// 始终保留成对的方括号，避免出现半个括号。
+function medicineLabel(name, spec) {
+    const full = '【' + name + (spec ? '（' + spec + '）' : '') + '】';
+    if (full.length <= 20) return full;
+    const withoutSpec = '【' + name + '】';
+    if (withoutSpec.length <= 20) return withoutSpec;
+    return '【' + truncate(name, 18) + '】';
 }
 
 function buildData(task) {
@@ -133,9 +143,10 @@ function buildData(task) {
         } else if (/^number|^amount/i.test(key)) {
             data[key] = { value: String(Number(task.quantity) || 0) };
         } else if (/^thing\s*2$/i.test(key)) {
-            data[key] = { value: truncate('【' + name + (spec ? '（' + spec + '）' : '') + '】', 20) };
+            data[key] = { value: medicineLabel(name, spec) };
         } else if (/^thing\s*4$/i.test(key)) {
-            data[key] = { value: truncate((task.slot || '') + ' 到点请服药，服用后请在小程序标记', 20) };
+            // 16 字符；不显示具体时间点，避免推送延时造成时间对不上。
+            data[key] = { value: '到点请服药，服用后请在小程序标记' };
         } else {
             // 换模板后的兜底：非时间/数字字段一律填药品信息。
             data[key] = { value: truncate(name + (spec ? '（' + spec + '）' : ''), 20) };
