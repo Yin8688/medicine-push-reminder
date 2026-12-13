@@ -133,7 +133,11 @@ function medicineLabel(name, spec) {
     return '【' + truncate(name, 18) + '】';
 }
 
-function buildData(task) {
+// 温馨提示文案：优先带笑脸（用户要求）；若微信 thing 字段拒收 emoji，降级为纯文字。
+const DOSE_TIP_WITH_EMOJI = '该吃药了😊，记得在小程序标记😊';
+const DOSE_TIP_PLAIN = '该吃药了，记得在小程序标记';
+
+function buildData(task, usePlainTip) {
     const name = String(task.medicine_name || '药品');
     const spec = String(task.spec || '');
     const data = {};
@@ -145,8 +149,8 @@ function buildData(task) {
         } else if (/^thing\s*2$/i.test(key)) {
             data[key] = { value: medicineLabel(name, spec) };
         } else if (/^thing\s*4$/i.test(key)) {
-            // 16 字符；不显示具体时间点，避免推送延时造成时间对不上。
-            data[key] = { value: '到点请服药，服用后请在小程序标记' };
+            // 不显示具体时间点，避免推送延时造成时间对不上；含表情共 15 个字符。
+            data[key] = { value: usePlainTip ? DOSE_TIP_PLAIN : DOSE_TIP_WITH_EMOJI };
         } else {
             // 换模板后的兜底：非时间/数字字段一律填药品信息。
             data[key] = { value: truncate(name + (spec ? '（' + spec + '）' : ''), 20) };
@@ -155,14 +159,14 @@ function buildData(task) {
     return data;
 }
 
-async function sendOne(wxaToken, task) {
+async function postSubscribe(wxaToken, data) {
     const payload = {
-        touser: task.openid,
+        touser: data.touser,
         template_id: TEMPLATE_ID,
         page: PAGE_PATH,
         miniprogram_state: MINIPROGRAM_STATE,
         lang: 'zh_CN',
-        data: buildData(task),
+        data: data.payload,
     };
     const res = await jsonFetch('https://api.weixin.qq.com/cgi-bin/message/subscribe/send?access_token=' + wxaToken, {
         method: 'POST',
@@ -172,6 +176,22 @@ async function sendOne(wxaToken, task) {
     const b = res.body || {};
     // errcode 0 = 成功；43101 = 用户没订阅/额度用完；40003 = openid 无效。
     return { errcode: Number(b.errcode || 0), errmsg: String(b.errmsg || '') };
+}
+
+async function sendOne(wxaToken, task) {
+    // 先发带笑脸的文案；微信 thing 字段可能拒收 emoji（47003 argument invalid），
+    // 一旦命中就用纯文字重发一次，保证提醒仍能送达。
+    let result = await postSubscribe(wxaToken, {
+        touser: task.openid,
+        payload: buildData(task, false),
+    });
+    if (result.errcode === 47003) {
+        result = await postSubscribe(wxaToken, {
+            touser: task.openid,
+            payload: buildData(task, true),
+        });
+    }
+    return result;
 }
 
 function isPermanentPushError(errcode) {
